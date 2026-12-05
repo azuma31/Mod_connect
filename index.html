@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1420">
+<title>ジオゲ部アドオン 連携</title>
+<style>
+  :root {
+    --bg:#0f1420; --panel:#182032; --panel2:#1f2940; --line:#2c3854; --text:#eef2fa; --muted:#93a1bd;
+    --accent:#7fd6ff; --ok:#5fe09a; --warn:#ffcf5a; --bad:#ff6f6f;
+    --imp:#ff4a4a; --mad:#ff7f50; --crew:#8cffff; --neu:#c9c9c9;
+  }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font-family:system-ui,-apple-system,"Hiragino Sans","Yu Gothic UI",sans-serif; }
+  body { min-height:100vh; padding-bottom:calc(72px + env(safe-area-inset-bottom)); }
+  button { font:inherit; color:inherit; }
+  .wrap { max-width:640px; margin:0 auto; padding:16px; }
+  h1 { font-size:20px; margin:8px 0 2px; }
+  .muted { color:var(--muted); }
+  .small { font-size:13px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; margin:12px 0; }
+  .card h2 { font-size:15px; margin:0 0 10px; color:var(--muted); font-weight:600; }
+  label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
+  input, select { width:100%; padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--panel2); color:var(--text); font-size:17px; }
+  input:focus, select:focus { outline:2px solid var(--accent); border-color:transparent; }
+  .btn { display:block; width:100%; padding:13px; border:0; border-radius:10px; background:var(--accent); color:#0b1220; font-weight:700; font-size:16px; margin-top:14px; cursor:pointer; }
+  .btn:disabled { opacity:.45; }
+  .btn.sub { background:var(--panel2); color:var(--text); border:1px solid var(--line); }
+  .btn.danger { background:var(--bad); color:#fff; }
+  .status { margin-top:10px; font-size:14px; min-height:20px; }
+  .bad { color:var(--bad); } .ok { color:var(--ok); } .warn { color:var(--warn); }
+  /* ヘッダー */
+  header { position:sticky; top:0; z-index:5; background:rgba(15,20,32,.92); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+  header .wrap { display:flex; align-items:center; gap:10px; padding:10px 16px; }
+  .dot { width:14px; height:14px; border-radius:50%; flex:none; border:2px solid rgba(255,255,255,.25); }
+  .me-name { font-weight:700; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .badge { font-size:12px; padding:3px 8px; border-radius:99px; background:var(--panel2); border:1px solid var(--line); color:var(--muted); white-space:nowrap; }
+  .badge.live { color:var(--ok); border-color:rgba(95,224,154,.4); }
+  /* 下のタブ */
+  nav { position:fixed; left:0; right:0; bottom:0; z-index:6; background:rgba(15,20,32,.96); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+  nav .wrap { display:flex; padding:0 8px; }
+  nav button { flex:1; background:none; border:0; padding:10px 0 12px; font-size:12px; color:var(--muted); position:relative; }
+  nav button b { display:block; font-size:19px; line-height:1.2; }
+  nav button.on { color:var(--accent); }
+  nav button .pip { position:absolute; top:6px; right:calc(50% - 18px); width:8px; height:8px; border-radius:50%; background:var(--warn); display:none; }
+  nav button.alert .pip { display:block; }
+  .tab { display:none; } .tab.on { display:block; }
+  /* 役職 */
+  .role-name { font-size:24px; font-weight:800; margin:2px 0 4px; }
+  .role-info { font-size:15px; margin-bottom:10px; }
+  .pre { white-space:pre-wrap; line-height:1.6; font-size:14px; }
+  .settings { white-space:pre-wrap; font-size:13px; color:var(--muted); line-height:1.6; background:var(--panel2); border-radius:8px; padding:10px; margin-top:10px; }
+  .team { display:inline-block; font-size:11px; padding:2px 7px; border-radius:99px; border:1px solid currentColor; margin-left:6px; vertical-align:middle; }
+  .role-item { border-bottom:1px solid var(--line); }
+  .role-item:last-child { border-bottom:0; }
+  .role-head { display:flex; align-items:center; gap:8px; padding:12px 2px; cursor:pointer; }
+  .role-head .nm { font-weight:700; flex:1; }
+  .role-body { display:none; padding:0 2px 12px; }
+  .role-item.open .role-body { display:block; }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0 2px; }
+  .chip { padding:6px 12px; border-radius:99px; background:var(--panel2); border:1px solid var(--line); font-size:13px; }
+  .chip.on { background:var(--accent); color:#0b1220; border-color:transparent; font-weight:700; }
+  /* プレイヤー */
+  .players { display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:8px; }
+  .pbtn { display:flex; align-items:center; gap:8px; padding:12px 10px; border-radius:10px; background:var(--panel2); border:1px solid var(--line); text-align:left; cursor:pointer; }
+  .pbtn.sel { outline:2px solid var(--accent); border-color:transparent; }
+  .pbtn:disabled { opacity:.35; }
+  .pbtn .n { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .rgrid { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; max-height:46vh; overflow:auto; padding:2px; margin-top:8px; }
+  .rbtn { padding:10px 4px; border-radius:8px; background:var(--panel2); border:1px solid var(--line); font-size:13px; font-weight:700; line-height:1.25; word-break:keep-all; overflow-wrap:anywhere; cursor:pointer; }
+  .rbtn.sel { outline:2px solid #fff; background:#2b3a5c; }
+  .rgrid-head { grid-column:1 / -1; font-size:12px; color:var(--muted); margin:6px 0 0; }
+  .picked { margin-top:10px; font-size:15px; }
+  .mapbox { position:relative; background:#0b1019; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .mapbox svg { display:block; width:100%; height:auto; }
+  .mapoff { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(11,16,25,.75); font-weight:700; color:var(--warn); text-align:center; padding:20px; }
+  .hist { border-left:3px solid var(--accent); padding:4px 0 4px 10px; margin:10px 0; }
+  .hist .t { font-size:12px; color:var(--muted); }
+  .empty { color:var(--muted); font-size:14px; padding:12px 0; text-align:center; }
+  #toast { position:fixed; left:50%; bottom:calc(84px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:#fff; color:#0b1220; padding:10px 16px; border-radius:99px; font-weight:700; font-size:14px; box-shadow:0 6px 24px rgba(0,0,0,.4); opacity:0; pointer-events:none; transition:opacity .2s; z-index:20; max-width:90vw; text-align:center; }
+  #toast.on { opacity:1; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+
+<!-- 連携する前 -->
+<section id="login" class="wrap">
+  <h1>ジオゲ部アドオン 連携</h1>
+  <div class="muted small">最初の1回だけ、Among Usのフレンドコードを入れてください。<br>次からは、このページを開いておくだけで、ホストの部屋に入った時に自動でつながります (ホーム画面に追加しておくと便利です)。</div>
+  <div class="card">
+    <label for="fc">あなたのフレンドコード</label>
+    <input id="fc" autocomplete="off" autocapitalize="none" placeholder="name#1234">
+    <div class="muted small" style="margin-top:6px">Among Usの「フレンド」の画面に出ている、名前#4桁の数字です。</div>
+    <button class="btn" id="go">はじめる</button>
+    <div class="status" id="loginStatus"></div>
+  </div>
+</section>
+
+<!-- 連携した後 -->
+<section id="app" class="hidden">
+  <header><div class="wrap">
+    <span class="dot" id="meDot"></span>
+    <span class="me-name" id="meName">-</span>
+    <span class="badge" id="phase">-</span>
+    <span class="badge" id="net">接続中</span>
+    <button class="badge" id="logout" style="cursor:pointer">変更</button>
+  </div></header>
+
+  <div class="wrap">
+    <!-- 自分 -->
+    <div class="tab on" id="t-me">
+      <div class="card" id="meCard"></div>
+    </div>
+
+    <!-- 役職一覧 -->
+    <div class="tab" id="t-roles">
+      <div class="card">
+        <input id="roleSearch" placeholder="役職を探す">
+        <div class="chips" id="teamChips"></div>
+      </div>
+      <div class="card" id="roleList"></div>
+    </div>
+
+    <!-- 会議 (投票・ゲッサー) -->
+    <div class="tab" id="t-meeting">
+      <div id="meetingBody"></div>
+    </div>
+
+    <!-- 能力 -->
+    <div class="tab" id="t-ability">
+      <div id="abilityBody"></div>
+    </div>
+
+    <!-- マップ (衛星・イビルハッカー) -->
+    <div class="tab" id="t-map">
+      <div class="card"><h2 id="mapTitle">マップ</h2><div class="mapbox" id="mapBox"></div><div class="muted small" id="mapNote" style="margin-top:8px"></div></div>
+    </div>
+
+    <!-- 履歴 -->
+    <div class="tab" id="t-hist">
+      <div class="card" id="histBody"></div>
+    </div>
+  </div>
+
+  <nav><div class="wrap">
+    <button data-tab="me" class="on"><b>👤</b>自分</button>
+    <button data-tab="roles"><b>📖</b>役職</button>
+    <button data-tab="meeting" id="navMeeting"><span class="pip"></span><b>🗳️</b>会議</button>
+    <button data-tab="ability" id="navAbility"><span class="pip"></span><b>✨</b>能力</button>
+    <button data-tab="map" id="navMap" class="hidden"><b>🗺️</b>マップ</button>
+    <button data-tab="hist" id="navHist"><span class="pip"></span><b>📜</b>履歴</button>
+  </div></nav>
+</section>
+
+<div id="toast"></div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+const TEAM = { Impostor:['インポスター','var(--imp)'], Madmate:['マッドメイト','var(--mad)'], Crewmate:['クルー','var(--crew)'], Neutral:['第三陣営','var(--neu)'] };
+const teamLabel = t => (TEAM[t] || ['その他','var(--muted)']);
+const SKIP = 253;
+
+// ---------- 保存 (この端末だけ) ----------
+const store = {
+  get(k) { try { return localStorage.getItem('geoge_' + k) || ''; } catch { return ''; } },
+  set(k, v) { try { localStorage.setItem('geoge_' + k, v); } catch {} },
+};
+
+// ---------- 状態 ----------
+let peer = null, conn = null, wantConnect = false, retryTimer = null;
+let state = null, roles = [];
+let curTab = 'me', teamFilter = '', openRole = '';
+let guessTarget = -1, tpTarget = -1;
+let seenHist = 0;
+
+// ---------- 連携 ----------
+function setLoginStatus(text, cls = '') { const el = $('loginStatus'); el.textContent = text; el.className = 'status ' + cls; }
+function setNet(text, cls = '') { const el = $('net'); el.textContent = text; el.className = 'badge ' + cls; }
+
+function start() {
+  const fc = $('fc').value.trim().toLowerCase();
+  if (!/^[a-z0-9]+#[0-9]{4}$/.test(fc)) { setLoginStatus('フレンドコードは「名前#1234」の形です', 'bad'); return; }
+  store.set('fc', fc);
+  wantConnect = true;
+  showApp();
+  listen();
+}
+
+function showApp() {
+  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  if (!state) { state = { phase: 'away', fc: store.get('fc') }; render(); }
+}
+
+// スマホは「geogeaddon-フレンドコード」で待ち受ける。ホストの部屋に入ると、ホストの方からつないでくる
+function listen() {
+  clearTimeout(retryTimer);
+  if (!wantConnect) return;
+  if (peer && !peer.destroyed) { try { peer.destroy(); } catch {} }
+  const fc = store.get('fc');
+  const id = 'geogeaddon-' + fc.replace('#', '-');
+  setNet('準備中', 'warn');
+  const p = new Peer(id, { debug: 1 });
+  peer = p;
+  p.on('open', () => { if (peer === p) setNet(conn && conn.open ? 'つながっています' : '待機中', conn && conn.open ? 'live' : ''); });
+  p.on('connection', c => {
+    c.on('open', () => {
+      if (conn && conn !== c) { try { conn.close(); } catch {} }
+      conn = c; setNet('つながっています', 'live');
+    });
+    c.on('data', d => { if (conn === c) onData(d); });
+    c.on('close', () => {
+      if (conn !== c) return;
+      conn = null; setNet('待機中', '');
+      state = { phase: 'away', fc }; render();
+    });
+  });
+  p.on('disconnected', () => { if (peer === p && !p.destroyed) setTimeout(() => { try { p.reconnect(); } catch {} }, 1500); });
+  p.on('error', err => {
+    if (peer !== p) return;
+    if (err.type === 'unavailable-id') { setNet('ほかの画面で開いています', 'bad'); toast('このページがほかのタブや端末で開かれています。そちらを閉じてください'); retryTimer = setTimeout(listen, 5000); }
+    else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) { setNet('つなぎ直しています', 'warn'); retryTimer = setTimeout(listen, 3000); }
+  });
+}
+
+function send(obj) { if (conn && conn.open) conn.send(obj); else toast('つながっていません'); }
+
+function onData(d) {
+  if (!d || typeof d !== 'object') return;
+  if (d.t === 'auth') {
+    setNet('つながっています', 'live');
+  } else if (d.t === 'state') { try { state = JSON.parse(d.json); } catch { return; } render(); }
+  else if (d.t === 'roles') { try { roles = JSON.parse(d.json) || []; } catch { roles = []; } renderRoles(); renderMeeting(); }
+  else if (d.t === 'toast') toast(d.text);
+}
+
+// ---------- 表示 ----------
+let toastTimer = null;
+function toast(text) { const el = $('toast'); el.textContent = text; el.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 2200); }
+
+const PHASE = { lobby:'ロビー', task:'タスク中', meeting:'会議中', other:'—' };
+
+function render() {
+  if (!state) return;
+  if (state.phase === 'away') {
+    $('meName').textContent = state.fc || '-';
+    $('phase').textContent = '部屋の外'; $('phase').className = 'badge';
+    $('meCard').innerHTML = `<h2>待っています</h2><div class="empty">ジオゲ部アドオンのホストの部屋に入ると、自動でつながります。<br>このページは開いたままにしておいてください。<br><span class="small">フレンドコード: ${esc(state.fc)}</span></div>`;
+    $('meetingBody').innerHTML = ''; $('abilityBody').innerHTML = ''; $('navAbility').classList.add('hidden');
+    return;
+  }
+  const me = state.me || {};
+  $('meDot').style.background = me.color || '#fff';
+  $('meName').textContent = me.name || '-';
+  const ph = $('phase'); ph.textContent = PHASE[state.phase] || state.phase; ph.className = 'badge' + (state.phase === 'meeting' ? ' live' : '');
+  renderMe(); renderMeeting(); renderAbility(); renderHist(); renderMap();
+  $('navMeeting').classList.toggle('alert', state.phase === 'meeting' && (state.voteAbility || state.canGuess) && curTab !== 'meeting');
+  $('navAbility').classList.toggle('hidden', !(state.abilities && state.abilities.length));
+}
+
+function roleBlock(r, big) {
+  const [tl, tc] = teamLabel(r.team);
+  return `<div class="${big ? 'role-name' : ''}" style="color:${esc(r.color)}">${esc(r.name)}<span class="team" style="color:${tc}">${tl}</span></div>
+    ${r.info ? `<div class="role-info">${esc(r.info)}</div>` : ''}
+    <div class="pre">${esc(r.desc)}</div>
+    ${r.settings ? `<div class="settings">${esc(r.settings)}</div>` : ''}`;
+}
+
+function renderMe() {
+  const me = state.me || {};
+  let html;
+  if (!me.role) html = `<h2>自分の役職</h2><div class="empty">試合が始まると、ここに自分の役職が出ます。</div>`;
+  else html = `<h2>自分の役職 ${me.alive ? '' : '<span class="bad">(死亡)</span>'} ${me.progress ? `<span class="muted">${esc(me.progress)}</span>` : ''}</h2>${roleBlock(me.role, true)}`;
+  $('meCard').innerHTML = html;
+}
+
+function renderRoles() {
+  const teams = ['', 'Impostor', 'Madmate', 'Crewmate', 'Neutral'];
+  $('teamChips').innerHTML = teams.map(t => `<button class="chip ${t === teamFilter ? 'on' : ''}" data-team="${t}">${t ? teamLabel(t)[0] : 'すべて'}</button>`).join('');
+  const q = $('roleSearch').value.trim();
+  const list = roles.filter(r => (!teamFilter || r.team === teamFilter) && (!q || r.name.includes(q)));
+  $('roleList').innerHTML = list.length ? list.map(r => {
+    const [tl, tc] = teamLabel(r.team);
+    return `<div class="role-item ${openRole === r.key ? 'open' : ''}" data-key="${esc(r.key)}">
+      <div class="role-head"><span class="nm" style="color:${esc(r.color)}">${esc(r.name)}</span><span class="team" style="color:${tc}">${tl}</span></div>
+      <div class="role-body">${r.info ? `<div class="role-info">${esc(r.info)}</div>` : ''}<div class="pre">${esc(r.desc)}</div>${r.settings ? `<div class="settings">${esc(r.settings)}</div>` : ''}</div>
+    </div>`;
+  }).join('') : `<div class="empty">今の設定で出る役職がありません</div>`;
+}
+
+function playerButtons(list, selected, attr, extra = '') {
+  return `<div class="players">${list.map(p => `<button class="pbtn ${p.id === selected ? 'sel' : ''}" ${attr}="${p.id}" ${p.alive ? '' : 'disabled'}>
+    <span class="dot" style="background:${esc(p.color)}"></span><span class="n">${esc(p.name)}</span></button>`).join('')}${extra}</div>`;
+}
+
+let guessRole = '', guessTeam = '', guessQuery = '';
+function renderMeeting() {
+  if (!state) return;
+  const box = $('meetingBody');
+  if (state.phase !== 'meeting') { box.innerHTML = `<div class="card"><div class="empty">会議になると、ここから投票で使う能力やゲッサーの推測ができます。<br>ふつうの投票はゲームの中でしてください。</div></div>`; return; }
+  const others = (state.players || []).filter(p => !p.me);
+  let html = '';
+  // 投票で使う能力 (臨床検査技師・占い師など)。ふつうの投票はゲームの中で
+  if (state.voteAbility) {
+    html += `<div class="card"><h2>投票で使う能力</h2>
+      <div class="muted small" style="margin-bottom:8px">押すと、その人に能力を使います (票にはなりません)。結果はチャットに出ます。<br>自分やスキップを選ぶ能力もここから使えます。</div>
+      ${playerButtons(state.players || [], -1, 'data-vote', `<button class="pbtn" data-vote="${SKIP}"><span class="n">スキップ</span></button>`)}</div>`;
+  }
+  // ゲッサー
+  if (state.canGuess) {
+    const q = guessQuery.trim();
+    const teams = ['Impostor', 'Madmate', 'Crewmate', 'Neutral', ''];
+    const list = roles.filter(r => (!guessTeam || r.team === guessTeam) && (!q || r.name.includes(q)));
+    let grid = '';
+    for (const team of (guessTeam ? [guessTeam] : teams)) {
+      const part = list.filter(r => team ? r.team === team : !TEAM[r.team]);
+      if (!part.length) continue;
+      if (!guessTeam) grid += `<div class="rgrid-head">${team ? teamLabel(team)[0] : 'その他'}</div>`;
+      grid += part.map(r => `<button class="rbtn ${r.key === guessRole ? 'sel' : ''}" data-grole="${esc(r.key)}" style="color:${esc(r.color)}">${esc(r.name)}</button>`).join('');
+    }
+    const picked = roles.find(r => r.key === guessRole);
+    const target = (state.players || []).find(p => p.id === guessTarget);
+    html += `<div class="card"><h2>ゲッサー</h2>
+      <label>① だれを推測する？</label>${playerButtons(others, guessTarget, 'data-guess')}
+      <label>② 役職</label>
+      <input id="guessSearch" placeholder="役職名で探す" value="${esc(guessQuery)}">
+      <div class="chips">${['', 'Impostor', 'Madmate', 'Crewmate', 'Neutral'].map(t => `<button class="chip ${t === guessTeam ? 'on' : ''}" data-gteam="${t}">${t ? teamLabel(t)[0] : 'すべて'}</button>`).join('')}</div>
+      <div class="rgrid">${grid || '<div class="rgrid-head">当てはまる役職がありません</div>'}</div>
+      <div class="picked">${target ? `<b>${esc(target.name)}</b>` : '<span class="muted">人を選んでください</span>'} は ${picked ? `<b style="color:${esc(picked.color)}">${esc(picked.name)}</b>` : '<span class="muted">役職を選んでください</span>'}</div>
+      <button class="btn danger" id="guessGo" ${guessTarget < 0 || !guessRole ? 'disabled' : ''}>推測する</button>
+      <div class="muted small" style="margin-top:8px">外れると自分が死にます。</div></div>`;
+  }
+  if (!html) html = `<div class="card"><div class="empty">この会議でページから使えるものはありません。<br>投票はゲームの中でしてください。</div></div>`;
+  // 入力中の検索欄を保つ
+  const focused = document.activeElement && document.activeElement.id === 'guessSearch';
+  const caret = focused ? document.activeElement.selectionStart : 0;
+  const scroll = box.querySelector('.rgrid') ? box.querySelector('.rgrid').scrollTop : 0;
+  box.innerHTML = html;
+  const g = box.querySelector('.rgrid'); if (g) g.scrollTop = scroll;
+  const si = $('guessSearch');
+  if (si) {
+    si.addEventListener('input', () => { guessQuery = si.value; renderMeeting(); });
+    if (focused) { si.focus(); si.setSelectionRange(caret, caret); }
+  }
+}
+
+function renderAbility() {
+  const box = $('abilityBody');
+  const list = state.abilities || [];
+  if (!list.length) { box.innerHTML = `<div class="card"><div class="empty">ページから使える能力はありません。</div></div>`; return; }
+  const others = (state.players || []).filter(p => !p.me);
+  box.innerHTML = list.map(a => {
+    const wait = a.wait > 0 ? `あと${a.wait}秒` : '';
+    const disabled = !a.ready || (a.target && tpTarget < 0);
+    return `<div class="card"><h2>${esc(a.label)}</h2>
+      ${a.target ? `<label>だれの所へ？</label>${playerButtons(others, tpTarget, 'data-tp')}` : ''}
+      <button class="btn" data-ability="${esc(a.kind)}" ${disabled ? 'disabled' : ''}>${esc(a.label)}${wait ? `（${wait}）` : ''}</button>
+      ${state.phase !== 'task' ? '<div class="muted small" style="margin-top:8px">会議中以外に使えます。</div>' : ''}</div>`;
+  }).join('');
+}
+
+function renderMap() {
+  const m = state.map;
+  $('navMap').classList.toggle('hidden', !m);
+  if (!m) { if (curTab === 'map') document.querySelector('nav button[data-tab=me]').click(); return; }
+  const rooms = m.rooms || [];
+  if (!rooms.length) { $('mapBox').innerHTML = '<div class="empty">マップを読み込み中…</div>'; return; }
+  // 部屋の形 (多角形)。取れない部屋は四角で描く
+  const shapes = r => (r.polys && r.polys.length) ? r.polys : [[r.x, r.y, r.x + r.w, r.y, r.x + r.w, r.y + r.h, r.x, r.y + r.h]];
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const r of rooms) for (const pts of shapes(r)) for (let i = 0; i < pts.length; i += 2) {
+    x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
+  }
+  const pad = 1, W = x1 - x0 + pad * 2, H = y1 - y0 + pad * 2;
+  const fs = Math.max(W, H) / 45;
+  // Among Usの座標は上が+なので、上下を反転して描く
+  let svg = `<svg viewBox="${x0 - pad} ${-y1 - pad} ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  const counts = new Map((m.counts || []).map(c => [c.id, c.n]));
+  const pointsAttr = pts => { let a = ''; for (let i = 0; i < pts.length; i += 2) a += `${pts[i]},${-pts[i + 1]} `; return a; };
+  // 通路を先に (下に) 描く
+  for (const r of rooms.filter(r => r.hall)) for (const pts of shapes(r))
+    svg += `<polygon points="${pointsAttr(pts)}" fill="rgba(127,214,255,.05)" stroke="#22344a" stroke-width="${fs * .1}" stroke-linejoin="round"/>`;
+  for (const r of rooms.filter(r => !r.hall)) {
+    const n = counts.get(r.id) || 0;
+    const hot = m.kind === 'admin' && n > 0;
+    for (const pts of shapes(r))
+      svg += `<polygon points="${pointsAttr(pts)}" fill="${hot ? 'rgba(255,90,90,.22)' : 'rgba(127,214,255,.1)'}" stroke="${hot ? '#ff6f6f' : '#36557a'}" stroke-width="${fs * .14}" stroke-linejoin="round"/>`;
+  }
+  for (const r of rooms.filter(r => !r.hall)) {
+    const n = counts.get(r.id) || 0, cx = r.x + r.w / 2, cy = -(r.y + r.h / 2);
+    svg += `<text x="${cx}" y="${cy - (m.kind === 'admin' && n ? fs * .9 : 0)}" font-size="${fs}" fill="#8fa3c0" text-anchor="middle" dominant-baseline="middle">${esc(r.name)}</text>`;
+    if (m.kind === 'admin' && n > 0) {
+      svg += `<circle cx="${cx}" cy="${cy + fs * .6}" r="${fs * 1.1}" fill="#ff4a4a"/>`;
+      svg += `<text x="${cx}" y="${cy + fs * .6}" font-size="${fs * 1.2}" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${n}</text>`;
+    }
+  }
+  for (const d of (m.dots || [])) {
+    svg += `<circle cx="${d.x}" cy="${-d.y}" r="${fs * .55}" fill="${esc(d.color || '#ffffff')}" stroke="${d.me ? '#ffd24a' : '#000'}" stroke-width="${fs * (d.me ? .3 : .15)}"/>`;
+  }
+  svg += '</svg>';
+  const off = m.off === 'meeting' ? '会議中は見られません' : m.off === 'comms' ? '通信妨害中のため見られません' : '';
+  $('mapBox').innerHTML = svg + (off ? `<div class="mapoff">${off}</div>` : '');
+  $('mapTitle').textContent = m.kind === 'admin' ? 'アドミン (部屋ごとの人数)' : '衛星 (生きている人の位置)';
+  $('mapNote').textContent = m.kind === 'admin' ? '死体も人数に入ります。' : (m.dots || []).some(d => !d.me && d.color) ? '黄色い縁が自分です。' : '白い点が、生きている人です。黄色い縁が自分です。';
+}
+
+function renderHist() {
+  const list = state.history || [];
+  $('histBody').innerHTML = list.length
+    ? list.map(h => `<div class="hist"><div class="t">${esc(h.time)} ${esc(h.title)}</div><div class="pre">${esc(h.text)}</div></div>`).join('')
+    : `<div class="empty">試合中に自分に届いた結果 (占い・検査など) が、ここに残ります。</div>`;
+  if (curTab === 'hist') seenHist = list.length;
+  $('navHist').classList.toggle('alert', list.length > seenHist);
+}
+
+// ---------- 操作 ----------
+document.addEventListener('click', e => {
+  const t = e.target.closest('button, .role-head');
+  if (!t) return;
+  if (t.dataset.tab) {
+    curTab = t.dataset.tab;
+    document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b === t));
+    document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.id === 't-' + curTab));
+    if (curTab === 'hist' && state) { seenHist = (state.history || []).length; $('navHist').classList.remove('alert'); }
+    if (curTab === 'meeting') $('navMeeting').classList.remove('alert');
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (t.dataset.team !== undefined) { teamFilter = t.dataset.team; renderRoles(); return; }
+  if (t.classList.contains('role-head')) { const key = t.parentElement.dataset.key; openRole = openRole === key ? '' : key; renderRoles(); return; }
+  if (t.dataset.vote !== undefined) {
+    const id = +t.dataset.vote;
+    const name = id === SKIP ? 'スキップ' : ((state.players || []).find(p => p.id === id) || {}).name;
+    if (confirm(`${name} に能力を使いますか？`)) send({ t: 'vote', target: id });
+    return;
+  }
+  if (t.dataset.guess !== undefined) { guessTarget = +t.dataset.guess; renderMeeting(); return; }
+  if (t.dataset.gteam !== undefined) { guessTeam = t.dataset.gteam; renderMeeting(); return; }
+  if (t.dataset.grole !== undefined) { guessRole = t.dataset.grole; renderMeeting(); return; }
+  if (t.id === 'guessGo') {
+    if (guessTarget < 0 || !guessRole) { toast('人と役職を選んでください'); return; }
+    const p = (state.players || []).find(x => x.id === guessTarget) || {};
+    const r = roles.find(x => x.key === guessRole) || {};
+    if (confirm(`${p.name} は「${r.name}」だと推測しますか？\n外れると自分が死にます。`)) { send({ t: 'guess', target: guessTarget, role: guessRole }); guessTarget = -1; guessRole = ''; renderMeeting(); }
+    return;
+  }
+  if (t.dataset.tp !== undefined) { tpTarget = +t.dataset.tp; renderAbility(); return; }
+  if (t.dataset.ability) {
+    const a = (state.abilities || []).find(x => x.kind === t.dataset.ability);
+    send({ t: 'ability', kind: t.dataset.ability, target: a && a.target ? tpTarget : -1 });
+    return;
+  }
+});
+$('roleSearch').addEventListener('input', renderRoles);
+$('go').addEventListener('click', start);
+$('fc').addEventListener('keydown', e => { if (e.key === 'Enter') start(); });
+$('logout').addEventListener('click', () => {
+  if (!confirm('フレンドコードを入れ直しますか？')) return;
+  wantConnect = false; clearTimeout(retryTimer);
+  if (conn) { try { conn.close(); } catch {} conn = null; }
+  if (peer) { try { peer.destroy(); } catch {} peer = null; }
+  state = null;
+  store.set('fc', ''); $('fc').value = '';
+  $('app').classList.add('hidden'); $('login').classList.remove('hidden'); setLoginStatus('');
+});
+
+// ---------- はじめに ----------
+(function init() {
+  $('fc').value = store.get('fc');
+  renderRoles();
+  // 2回目からは、開くだけで待ち受ける
+  if (store.get('fc')) start();
+})();
+</script>
+</body>
+</html>
