@@ -217,7 +217,7 @@ function listen() {
   setNet('準備中', 'warn');
   const p = new Peer(id, { debug: 1, config: ICE });
   peer = p;
-  p.on('open', () => { if (peer === p) setNet(conn && conn.open ? 'つながっています' : '待機中', conn && conn.open ? 'live' : ''); });
+  p.on('open', () => { if (state && state.phase === 'away') render(); if (peer === p) setNet(conn && conn.open ? 'つながっています' : '待機中', conn && conn.open ? 'live' : ''); });
   p.on('connection', c => {
     c.on('open', () => {
       if (conn && conn !== c) { try { conn.close(); } catch {} }
@@ -266,7 +266,8 @@ function render() {
   if (state.phase === 'away') {
     $('meName').textContent = state.fc || '-';
     $('phase').textContent = '部屋の外'; $('phase').className = 'badge';
-    $('meCard').innerHTML = `<h2>待っています</h2><div class="empty">ジオゲ部アドオンのホストの部屋に入ると、自動でつながります。<br>このページは開いたままにしておいてください。<br><span class="small">フレンドコード: ${esc(state.fc)}</span></div>`;
+    $('meCard').innerHTML = `<h2>待っています</h2><div class="empty">ジオゲ部アドオンのホストの部屋に入ると、自動でつながります。<br>このページは開いたままにしておいてください。<br><span class="small">フレンドコード: ${esc(state.fc)}</span>
+      <br><span class="small muted">待ち受けID: geogeaddon-${esc((state.fc || '').replace('#', '-'))} / P2P: ${peer && peer.open ? '準備OK' : peer && peer.disconnected ? '再接続中' : '準備中'}</span></div>`;
     $('meetingBody').innerHTML = ''; $('abilityBody').innerHTML = ''; $('mapCard').classList.add('hidden'); closeFull();
     return;
   }
@@ -559,8 +560,12 @@ setInterval(() => {
 // スマホでほかのアプリから戻ってきた時は、すぐにつなぎ直す
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !wantConnect) return;
-  if (!peer || peer.destroyed) listen();
-  else if (peer.disconnected) { try { peer.reconnect(); } catch {} }
+  // 裏に回っている間に通信は止められているので、つながっていなければ待ち受けを作り直す
+  if (!conn || !conn.open || Date.now() - lastData > 8000) {
+    if (conn) { try { conn.close(); } catch {} conn = null; }
+    state = { phase: 'away', fc: store.get('fc') }; render();
+    listen();
+  } else if (peer && peer.disconnected) { try { peer.reconnect(); } catch {} }
 });
 window.addEventListener('resize', () => { if (fullOpen && state) renderMap(); });
 $('go').addEventListener('click', start);
