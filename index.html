@@ -72,6 +72,12 @@
   .rbtn.sel { outline:2px solid #fff; background:#2b3a5c; }
   .rgrid-head { grid-column:1 / -1; font-size:12px; color:var(--muted); margin:6px 0 0; }
   .picked { margin-top:10px; font-size:15px; }
+  #mapFull { position:fixed; inset:0; z-index:30; background:#060a12; display:flex; flex-direction:column; }
+  .mf-head { display:flex; align-items:center; gap:8px; padding:10px 14px; padding-top:calc(10px + env(safe-area-inset-top)); border-bottom:1px solid var(--line); }
+  .mf-head b { flex:1; }
+  .mf-body { position:relative; flex:1; overflow:hidden; }
+  .mf-body .rot { position:absolute; left:50%; top:50%; }
+  .mf-body svg { display:block; width:100%; height:100%; }
   .mapbox { position:relative; background:#0b1019; border:1px solid var(--line); border-radius:12px; overflow:hidden; }
   .mapbox svg { display:block; width:100%; height:auto; }
   .mapoff { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(11,16,25,.75); font-weight:700; color:var(--warn); text-align:center; padding:20px; }
@@ -124,18 +130,13 @@
     </div>
 
     <!-- 会議 (投票・ゲッサー) -->
-    <div class="tab" id="t-meeting">
-      <div id="meetingBody"></div>
-    </div>
 
     <!-- 能力 -->
     <div class="tab" id="t-ability">
+      <!-- マップ (衛星・イビルハッカー・イビルムービング) -->
+      <div id="meetingBody"></div>
+      <div class="card hidden" id="mapCard"><h2 id="mapTitle">マップ</h2><div class="mapbox hidden" id="mapBox"></div><div id="mapBtn"></div><div class="muted small" id="mapNote" style="margin-top:8px"></div></div>
       <div id="abilityBody"></div>
-    </div>
-
-    <!-- マップ (衛星・イビルハッカー) -->
-    <div class="tab" id="t-map">
-      <div class="card"><h2 id="mapTitle">マップ</h2><div class="mapbox" id="mapBox"></div><div class="muted small" id="mapNote" style="margin-top:8px"></div></div>
     </div>
 
     <!-- 履歴 -->
@@ -147,12 +148,16 @@
   <nav><div class="wrap">
     <button data-tab="me" class="on"><b>👤</b>自分</button>
     <button data-tab="roles"><b>📖</b>役職</button>
-    <button data-tab="meeting" id="navMeeting"><span class="pip"></span><b>🗳️</b>会議</button>
     <button data-tab="ability" id="navAbility"><span class="pip"></span><b>✨</b>能力</button>
-    <button data-tab="map" id="navMap" class="hidden"><b>🗺️</b>マップ</button>
     <button data-tab="hist" id="navHist"><span class="pip"></span><b>📜</b>履歴</button>
   </div></nav>
 </section>
+
+<!-- 全画面のマップ -->
+<div id="mapFull" class="hidden">
+  <div class="mf-head"><b id="mfTitle">マップ</b><span id="mfInfo" class="badge live"></span><button id="mfClose" class="badge">閉じる</button></div>
+  <div class="mf-body" id="mfBody"></div>
+</div>
 
 <div id="toast"></div>
 
@@ -172,7 +177,7 @@ const store = {
 
 // ---------- 状態 ----------
 let peer = null, conn = null, wantConnect = false, retryTimer = null;
-let state = null, roles = [];
+let state = null, roles = [], geom = null;
 let curTab = 'me', teamFilter = '', openRole = '';
 let guessTarget = -1, tpTarget = -1;
 let seenHist = 0;
@@ -234,6 +239,7 @@ function onData(d) {
     setNet('つながっています', 'live');
   } else if (d.t === 'state') { try { state = JSON.parse(d.json); } catch { return; } render(); }
   else if (d.t === 'roles') { try { roles = JSON.parse(d.json) || []; } catch { roles = []; } renderRoles(); renderMeeting(); }
+  else if (d.t === 'geom') { try { geom = JSON.parse(d.json); } catch { geom = null; } if (state) renderMap(); }
   else if (d.t === 'toast') toast(d.text);
 }
 
@@ -249,7 +255,7 @@ function render() {
     $('meName').textContent = state.fc || '-';
     $('phase').textContent = '部屋の外'; $('phase').className = 'badge';
     $('meCard').innerHTML = `<h2>待っています</h2><div class="empty">ジオゲ部アドオンのホストの部屋に入ると、自動でつながります。<br>このページは開いたままにしておいてください。<br><span class="small">フレンドコード: ${esc(state.fc)}</span></div>`;
-    $('meetingBody').innerHTML = ''; $('abilityBody').innerHTML = ''; $('navAbility').classList.add('hidden');
+    $('meetingBody').innerHTML = ''; $('abilityBody').innerHTML = ''; $('mapCard').classList.add('hidden'); closeFull();
     return;
   }
   const me = state.me || {};
@@ -257,8 +263,8 @@ function render() {
   $('meName').textContent = me.name || '-';
   const ph = $('phase'); ph.textContent = PHASE[state.phase] || state.phase; ph.className = 'badge' + (state.phase === 'meeting' ? ' live' : '');
   renderMe(); renderMeeting(); renderAbility(); renderHist(); renderMap();
-  $('navMeeting').classList.toggle('alert', state.phase === 'meeting' && (state.voteAbility || state.canGuess) && curTab !== 'meeting');
-  $('navAbility').classList.toggle('hidden', !(state.abilities && state.abilities.length));
+  $('navAbility').classList.toggle('alert', state.phase === 'meeting' && (state.voteAbility || state.canGuess) && curTab !== 'ability');
+
 }
 
 function roleBlock(r, big) {
@@ -300,7 +306,7 @@ let guessRole = '', guessTeam = '', guessQuery = '';
 function renderMeeting() {
   if (!state) return;
   const box = $('meetingBody');
-  if (state.phase !== 'meeting') { box.innerHTML = `<div class="card"><div class="empty">会議になると、ここから投票で使う能力やゲッサーの推測ができます。<br>ふつうの投票はゲームの中でしてください。</div></div>`; return; }
+  if (state.phase !== 'meeting') { box.innerHTML = ''; return; }
   const others = (state.players || []).filter(p => !p.me);
   let html = '';
   // 投票で使う能力 (臨床検査技師・占い師など)。ふつうの投票はゲームの中で
@@ -333,7 +339,7 @@ function renderMeeting() {
       <button class="btn danger" id="guessGo" ${guessTarget < 0 || !guessRole ? 'disabled' : ''}>推測する</button>
       <div class="muted small" style="margin-top:8px">外れると自分が死にます。</div></div>`;
   }
-  if (!html) html = `<div class="card"><div class="empty">この会議でページから使えるものはありません。<br>投票はゲームの中でしてください。</div></div>`;
+
   // 入力中の検索欄を保つ
   const focused = document.activeElement && document.activeElement.id === 'guessSearch';
   const caret = focused ? document.activeElement.selectionStart : 0;
@@ -347,10 +353,12 @@ function renderMeeting() {
   }
 }
 
+const MAP_KINDS = ['scan', 'emove', 'emovetp'];
 function renderAbility() {
   const box = $('abilityBody');
-  const list = state.abilities || [];
-  if (!list.length) { box.innerHTML = `<div class="card"><div class="empty">ページから使える能力はありません。</div></div>`; return; }
+  const list = (state.abilities || []).filter(a => !MAP_KINDS.includes(a.kind));
+  const meetingUse = state.phase === 'meeting' && (state.voteAbility || state.canGuess);
+  if (!list.length) { box.innerHTML = (state.map || meetingUse) ? '' : `<div class="card"><div class="empty">ページから使える能力はありません。<br><span class="small">投票はゲームの中でしてください。</span></div></div>`; return; }
   const others = (state.players || []).filter(p => !p.me);
   box.innerHTML = list.map(a => {
     const wait = a.wait > 0 ? `あと${a.wait}秒` : '';
@@ -362,49 +370,121 @@ function renderAbility() {
   }).join('');
 }
 
-function renderMap() {
-  const m = state.map;
-  $('navMap').classList.toggle('hidden', !m);
-  if (!m) { if (curTab === 'map') document.querySelector('nav button[data-tab=me]').click(); return; }
-  const rooms = m.rooms || [];
-  if (!rooms.length) { $('mapBox').innerHTML = '<div class="empty">マップを読み込み中…</div>'; return; }
-  // 部屋の形 (多角形)。取れない部屋は四角で描く
+// マップの絵 (SVG)。床をひと続きに塗って、部屋は少し明るく、名前は白い字にする
+function mapSvg(m, big) {
+  const rooms = (geom && geom.rooms) || [];
+  const walls = (geom && geom.walls) || [];
   const shapes = r => (r.polys && r.polys.length) ? r.polys : [[r.x, r.y, r.x + r.w, r.y, r.x + r.w, r.y + r.h, r.x, r.y + r.h]];
+  // 大きさは壁から決める (壁がない時は部屋から)
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const r of rooms) for (const pts of shapes(r)) for (let i = 0; i < pts.length; i += 2) {
-    x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]);
-  }
+  const grow = pts => { for (let i = 0; i < pts.length; i += 2) { x0 = Math.min(x0, pts[i]); x1 = Math.max(x1, pts[i]); y0 = Math.min(y0, pts[i + 1]); y1 = Math.max(y1, pts[i + 1]); } };
+  if (walls.length) walls.forEach(grow); else rooms.forEach(r => shapes(r).forEach(grow));
   const pad = 1, W = x1 - x0 + pad * 2, H = y1 - y0 + pad * 2;
-  const fs = Math.max(W, H) / 45;
-  // Among Usの座標は上が+なので、上下を反転して描く
-  let svg = `<svg viewBox="${x0 - pad} ${-y1 - pad} ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;
+  const fs = Math.max(W, H) / (big ? 55 : 42);
+  const P = pts => { let a = ''; for (let i = 0; i < pts.length; i += 2) a += `${pts[i]},${-pts[i + 1]} `; return a; };
   const counts = new Map((m.counts || []).map(c => [c.id, c.n]));
-  const pointsAttr = pts => { let a = ''; for (let i = 0; i < pts.length; i += 2) a += `${pts[i]},${-pts[i + 1]} `; return a; };
-  // 通路を先に (下に) 描く
-  for (const r of rooms.filter(r => r.hall)) for (const pts of shapes(r))
-    svg += `<polygon points="${pointsAttr(pts)}" fill="rgba(127,214,255,.05)" stroke="#22344a" stroke-width="${fs * .1}" stroke-linejoin="round"/>`;
-  for (const r of rooms.filter(r => !r.hall)) {
-    const n = counts.get(r.id) || 0;
-    const hot = m.kind === 'admin' && n > 0;
-    for (const pts of shapes(r))
-      svg += `<polygon points="${pointsAttr(pts)}" fill="${hot ? 'rgba(255,90,90,.22)' : 'rgba(127,214,255,.1)'}" stroke="${hot ? '#ff6f6f' : '#36557a'}" stroke-width="${fs * .14}" stroke-linejoin="round"/>`;
-  }
+  // Among Usの座標は上が+なので、上下を反転して描く
+  let svg = `<svg viewBox="${x0 - pad} ${-y1 - pad} ${W} ${H}" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg">`;
+  // アドミン: 人がいる部屋をうっすら赤く
+  if (m.kind === 'admin') for (const r of rooms) if (!r.hall && (counts.get(r.id) || 0) > 0)
+    for (const pts of shapes(r)) svg += `<polygon points="${P(pts)}" fill="rgba(255,74,94,.28)"/>`;
+  // 壁 (本物の当たり判定の線)
+  svg += `<g fill="none" stroke="#9cc4ea" stroke-width="${fs * .16}" stroke-linejoin="round" stroke-linecap="round">`;
+  for (const w of walls) svg += `<polyline points="${P(w)}"/>`;
+  svg += `</g>`;
+  if (!walls.length) for (const r of rooms) for (const pts of shapes(r)) svg += `<polygon points="${P(pts)}" fill="none" stroke="#4c7aa8" stroke-width="${fs * .12}"/>`;
+  // 部屋の名前と人数
   for (const r of rooms.filter(r => !r.hall)) {
     const n = counts.get(r.id) || 0, cx = r.x + r.w / 2, cy = -(r.y + r.h / 2);
-    svg += `<text x="${cx}" y="${cy - (m.kind === 'admin' && n ? fs * .9 : 0)}" font-size="${fs}" fill="#8fa3c0" text-anchor="middle" dominant-baseline="middle">${esc(r.name)}</text>`;
-    if (m.kind === 'admin' && n > 0) {
-      svg += `<circle cx="${cx}" cy="${cy + fs * .6}" r="${fs * 1.1}" fill="#ff4a4a"/>`;
-      svg += `<text x="${cx}" y="${cy + fs * .6}" font-size="${fs * 1.2}" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central">${n}</text>`;
+    const showN = m.kind === 'admin' && n > 0;
+    svg += `<text x="${cx}" y="${cy - (showN ? fs * .95 : 0)}" font-size="${fs * .9}" font-weight="700" fill="#e9f2ff" stroke="#0b1019" stroke-width="${fs * .25}" paint-order="stroke" text-anchor="middle" dominant-baseline="middle" opacity=".9">${esc(r.name)}</text>`;
+    if (showN) {
+      svg += `<circle cx="${cx}" cy="${cy + fs * .65}" r="${fs * 1.05}" fill="#ff4a5e"/>`;
+      svg += `<text x="${cx}" y="${cy + fs * .65}" font-size="${fs * 1.2}" font-weight="800" fill="#fff" text-anchor="middle" dominant-baseline="central">${n}</text>`;
     }
   }
+  // 人
   for (const d of (m.dots || [])) {
-    svg += `<circle cx="${d.x}" cy="${-d.y}" r="${fs * .55}" fill="${esc(d.color || '#ffffff')}" stroke="${d.me ? '#ffd24a' : '#000'}" stroke-width="${fs * (d.me ? .3 : .15)}"/>`;
+    svg += `<circle cx="${d.x}" cy="${-d.y}" r="${fs * (big ? .6 : .7)}" fill="${esc(d.color || '#ffffff')}" stroke="${d.me ? '#ffd24a' : '#0b1220'}" stroke-width="${fs * (d.me ? .32 : .18)}"/>`;
   }
-  svg += '</svg>';
+  // イビルムービング: 指定した場所
+  if (m.saved) {
+    const sx = m.saved.x, sy = -m.saved.y, k = fs * .9;
+    svg += `<circle cx="${sx}" cy="${sy}" r="${k * 1.5}" fill="rgba(255,74,74,.25)" stroke="#ff4a4a" stroke-width="${fs * .2}"/>`;
+    svg += `<path d="M${sx - k},${sy - k}L${sx + k},${sy + k}M${sx + k},${sy - k}L${sx - k},${sy + k}" stroke="#ff4a4a" stroke-width="${fs * .35}" stroke-linecap="round"/>`;
+  }
+  return { svg: svg + '</svg>', W, H };
+}
+
+// 全画面のマップ (スマホが縦なら、横長のマップを90度回して大きく出す)
+let fullOpen = false, fullClosedView = false;
+function closeFull() { fullOpen = false; $('mapFull').classList.add('hidden'); }
+function renderFull(m, title, info) {
+  $('mapFull').classList.remove('hidden');
+  $('mfTitle').textContent = title;
+  $('mfInfo').textContent = info || ''; $('mfInfo').classList.toggle('hidden', !info);
+  const body = $('mfBody');
+  const { svg, W, H } = mapSvg(m, true);
+  const bw = body.clientWidth, bh = body.clientHeight;
+  const rotate = bh > bw && W > H; // 縦の画面に横長のマップ
+  const w = rotate ? bh : bw, h = rotate ? bw : bh;
+  const off = m.off === 'comms' ? '<div class="mapoff">通信妨害中のため見られません</div>' : m.off === 'meeting' ? '<div class="mapoff">会議中は見られません</div>' : '';
+  body.innerHTML = `<div class="rot" style="width:${w}px;height:${h}px;transform:translate(-50%,-50%)${rotate ? ' rotate(90deg)' : ''}">${svg}</div>${off}`;
+  hookPick(body.querySelector('svg'), m);
+}
+
+// イビルムービング: マップを押した場所を送る
+function hookPick(svgEl, m) {
+  const pick = (state.abilities || []).find(a => a.kind === 'emove');
+  if (!svgEl || m.kind !== 'pick' || m.off) return;
+  svgEl.style.cursor = 'crosshair';
+  svgEl.addEventListener('click', ev => {
+    if (!pick || !pick.ready) { toast(pick && pick.wait > 0 ? `あと${pick.wait}秒で指定できます` : '今は指定できません'); return; }
+    const pt = svgEl.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY;
+    const p = pt.matrixTransform(svgEl.getScreenCTM().inverse());
+    send({ t: 'ability', kind: 'emove', x: Math.round(p.x * 100) / 100, y: Math.round(-p.y * 100) / 100 });
+  });
+}
+
+function renderMap() {
+  const m = state.map;
+  $('mapCard').classList.toggle('hidden', !m);
+  if (!m) { closeFull(); return; }
+  const rooms = (geom && geom.rooms) || [];
+  const btns = (state.abilities || []).filter(a => a.kind === 'scan' || a.kind === 'emovetp');
+  const pick = (state.abilities || []).find(a => a.kind === 'emove');
+  const btnHtml = a => `<button class="btn" data-ability="${esc(a.kind)}" ${a.ready ? '' : 'disabled'}>${esc(a.label)}${a.wait > 0 ? `（あと${a.wait}秒）` : ''}</button>`;
+  const box = $('mapBox');
+
+  if (m.kind === 'satellite') {
+    // 衛星: ふだんはボタンだけ。見ている間は全画面のマップを出す
+    const viewing = m.off !== 'idle';
+    $('mapTitle').textContent = '衛星';
+    box.classList.add('hidden');
+    $('mapBtn').innerHTML = btns.map(btnHtml).join('');
+    $('mapNote').textContent = viewing ? '見ています (全画面のマップを開いています)。' : 'ボタンを押すと、決まった時間だけマップで生きている人の位置が見られます。見ている間は動けません。';
+    if (viewing && rooms.length) {
+      if (!fullClosedView) {
+        const scan = btns.find(a => a.kind === 'scan');
+        const info = scan ? scan.label.replace(/^[^…]*… ?/, '') : '';
+        fullOpen = true;
+        renderFull(m, '衛星 (生きている人の位置)', info);
+      }
+    } else { fullClosedView = false; if (fullOpen) closeFull(); }
+    return;
+  }
+
+  // イビルハッカー・イビルムービング: カードの中に小さく出して、押すと全画面
+  box.classList.remove('hidden');
+  if (!rooms.length) { box.innerHTML = '<div class="empty">マップを読み込み中…</div>'; return; }
   const off = m.off === 'meeting' ? '会議中は見られません' : m.off === 'comms' ? '通信妨害中のため見られません' : '';
-  $('mapBox').innerHTML = svg + (off ? `<div class="mapoff">${off}</div>` : '');
-  $('mapTitle').textContent = m.kind === 'admin' ? 'アドミン (部屋ごとの人数)' : '衛星 (生きている人の位置)';
-  $('mapNote').textContent = m.kind === 'admin' ? '死体も人数に入ります。' : (m.dots || []).some(d => !d.me && d.color) ? '黄色い縁が自分です。' : '白い点が、生きている人です。黄色い縁が自分です。';
+  box.innerHTML = mapSvg(m, false).svg + (off ? `<div class="mapoff">${off}</div>` : '');
+  $('mapBtn').innerHTML = `<button class="btn sub" id="mapBig">大きく表示</button>` + btns.map(btnHtml).join('');
+  $('mapTitle').textContent = m.kind === 'admin' ? 'アドミン (部屋ごとの人数)' : 'テレポート先を指定';
+  $('mapNote').textContent = m.kind === 'admin' ? '死体も人数に入ります。'
+    : (pick && pick.wait > 0 ? `あと${pick.wait}秒で指定できます。` : 'マップの行きたい場所を押すと、そこがテレポート先になります (×印)。指定した後は、ゲームの能力ボタンか「テレポート」で、クールなしでテレポートできます。');
+  hookPick(box.querySelector('svg'), m);
+  if (fullOpen) renderFull(m, $('mapTitle').textContent, m.kind === 'pick' && m.saved ? '×に指定済み' : '');
 }
 
 function renderHist() {
@@ -425,7 +505,7 @@ document.addEventListener('click', e => {
     document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b === t));
     document.querySelectorAll('.tab').forEach(x => x.classList.toggle('on', x.id === 't-' + curTab));
     if (curTab === 'hist' && state) { seenHist = (state.history || []).length; $('navHist').classList.remove('alert'); }
-    if (curTab === 'meeting') $('navMeeting').classList.remove('alert');
+    if (curTab === 'ability') $('navAbility').classList.remove('alert');
     window.scrollTo(0, 0);
     return;
   }
@@ -447,6 +527,8 @@ document.addEventListener('click', e => {
     if (confirm(`${p.name} は「${r.name}」だと推測しますか？\n外れると自分が死にます。`)) { send({ t: 'guess', target: guessTarget, role: guessRole }); guessTarget = -1; guessRole = ''; renderMeeting(); }
     return;
   }
+  if (t.id === 'mapBig') { fullOpen = true; renderMap(); return; }
+  if (t.id === 'mfClose') { closeFull(); if (state && state.map && state.map.kind === 'satellite') fullClosedView = true; return; }
   if (t.dataset.tp !== undefined) { tpTarget = +t.dataset.tp; renderAbility(); return; }
   if (t.dataset.ability) {
     const a = (state.abilities || []).find(x => x.kind === t.dataset.ability);
@@ -455,6 +537,7 @@ document.addEventListener('click', e => {
   }
 });
 $('roleSearch').addEventListener('input', renderRoles);
+window.addEventListener('resize', () => { if (fullOpen && state) renderMap(); });
 $('go').addEventListener('click', start);
 $('fc').addEventListener('keydown', e => { if (e.key === 'Enter') start(); });
 $('logout').addEventListener('click', () => {
