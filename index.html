@@ -68,6 +68,7 @@
   .pre { white-space:pre-wrap; line-height:1.6; font-size:14px; }
   .settings { white-space:pre-wrap; font-size:13px; color:var(--muted); line-height:1.6; background:var(--panel2); border-radius:8px; padding:10px; margin-top:10px; }
   .team { display:inline-block; font-size:11px; padding:2px 7px; border-radius:99px; border:1px solid currentColor; margin-left:6px; vertical-align:middle; }
+  .ver { font-size:11px; font-weight:700; color:#5fe6be; border:1px solid #5fe6be; border-radius:6px; padding:1px 6px; vertical-align:middle; }
   .role-item { border-bottom:1px solid var(--line); }
   .role-item:last-child { border-bottom:0; }
   .role-head { display:flex; align-items:center; gap:8px; padding:12px 2px; cursor:pointer; }
@@ -113,7 +114,7 @@
 
 <!-- 連携する前 -->
 <section id="login" class="wrap">
-  <h1>ジオゲ部アドオン 連携</h1>
+  <h1>ジオゲ部アドオン 連携 <span class="ver">V1</span></h1>
   <div class="muted small">最初の1回だけ、Among Usのフレンドコードを入れてください。<br>次からは、このページを開いておくだけで、ホストの部屋に入った時に自動でつながります (ホーム画面に追加しておくと便利です)。</div>
   <div class="card">
     <label for="fc">あなたのフレンドコード</label>
@@ -132,6 +133,7 @@
     <span class="badge" id="phase">-</span>
     <span class="badge" id="net">接続中</span>
     <button class="badge" id="logout" style="cursor:pointer">変更</button>
+    <span class="ver">V1</span>
   </div></header>
 
   <div class="wrap">
@@ -227,18 +229,18 @@ const ICE = { iceServers: [
   { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' },
 ] };
-let lastData = 0;
+let lastData = 0, listenAt = 0, peerOkAt = 0, silentIdRetry = 0;
 
 function listen() {
   clearTimeout(retryTimer);
   if (!wantConnect) return;
-  if (peer && !peer.destroyed) { try { peer.destroy(); } catch {} }
+  if (peer && !peer.destroyed) { if (peer.open) silentIdRetry = 6; try { peer.destroy(); } catch {} }
   const fc = store.get('fc');
   const id = 'geogeaddon-' + fc.replace('#', '-');
   setNet('準備中', 'warn');
   const p = new Peer(id, { debug: 1, config: ICE });
-  peer = p;
-  p.on('open', () => { if (state && state.phase === 'away') render(); if (peer === p) setNet(conn && conn.open ? 'つながっています' : '待機中', conn && conn.open ? 'live' : ''); });
+  peer = p; listenAt = peerOkAt = Date.now();
+  p.on('open', () => { silentIdRetry = 0; if (state && state.phase === 'away') render(); if (peer === p) setNet(conn && conn.open ? 'つながっています' : '待機中', conn && conn.open ? 'live' : ''); });
   p.on('connection', c => {
     c.on('open', () => {
       if (conn && conn !== c) { try { conn.close(); } catch {} }
@@ -259,8 +261,10 @@ function listen() {
   p.on('disconnected', () => { if (peer === p && !p.destroyed) setTimeout(() => { try { p.reconnect(); } catch {} }, 1500); });
   p.on('error', err => {
     if (peer !== p) return;
+    // 自分で作り直した直後は、前の待ち受けがまだ残っているだけなので、静かにやり直す
+    if (err.type === 'unavailable-id' && silentIdRetry > 0) { silentIdRetry--; setNet('準備中', 'warn'); clearTimeout(retryTimer); retryTimer = setTimeout(listen, 2000); return; }
     if (err.type === 'unavailable-id') { setNet('ほかの画面で開いています', 'bad'); toast('このページがほかのタブや端末で開かれています。そちらを閉じてください'); retryTimer = setTimeout(listen, 5000); }
-    else if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) { setNet('つなぎ直しています', 'warn'); retryTimer = setTimeout(listen, 3000); }
+    else if (err.type !== 'peer-unavailable') { setNet('つなぎ直しています', 'warn'); clearTimeout(retryTimer); retryTimer = setTimeout(listen, 3000); }
   });
 }
 
@@ -627,13 +631,22 @@ document.addEventListener('click', e => {
   }
 });
 $('roleSearch').addEventListener('input', renderRoles);
-// ホストから12秒なにも届かない時は、切れたとみなして待ち直す (ホストがつなぎ直しに来る)
+// ホストから9秒なにも届かない時は、切れたとみなして待ち直す (ホストがつなぎ直しに来る)
 setInterval(() => {
   if (!wantConnect) return;
-  if (conn && Date.now() - lastData > 12000) { try { conn.close(); } catch {} conn = null; setNet('待機中', ''); state = { phase: 'away', fc: store.get('fc') }; render(); }
-  if (peer && !peer.destroyed && peer.disconnected) { try { peer.reconnect(); } catch {} }
-  if (!peer || peer.destroyed) listen();
-}, 3000);
+  if (conn && Date.now() - lastData > 9000) { try { conn.close(); } catch {} conn = null; setNet('待機中', ''); state = { phase: 'away', fc: store.get('fc') }; render(); }
+  const now = Date.now();
+  if (peer && peer.open) peerOkAt = now;
+  if (!peer || peer.destroyed) { listen(); return; }
+  if (!conn) {
+    // 待ち受けの通信が3秒以上切れたまま、または待ち受けを作ってから20秒つながらない時は、
+    // 待ち受けを作り直す (スマホでは、裏で通信が止まっても気づけないことがあるため)
+    if ((now - peerOkAt > 3000 && now - listenAt > 6000) || now - listenAt > 20000) { listen(); return; }
+  }
+  if (peer.disconnected) { try { peer.reconnect(); } catch {} }
+}, 1000);
+// 電波が戻った時も、すぐ待ち直す
+window.addEventListener('online', () => { if (wantConnect && (!conn || !conn.open)) listen(); });
 // スマホでほかのアプリから戻ってきた時は、すぐにつなぎ直す
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !wantConnect) return;
