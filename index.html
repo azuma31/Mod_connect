@@ -35,6 +35,25 @@
   h1 { font-size:20px; margin:8px 0 2px; }
   .muted { color:var(--muted); }
   .small { font-size:13px; }
+  #offline { position:sticky; top:0; z-index:5; background:#5a4a14; color:#ffe9a8; font-size:13px; text-align:center; padding:6px 10px; }
+  .vrow { display:flex; gap:8px; margin-top:10px; }
+  .vrow .btn { margin-top:0; padding:11px 4px; font-size:14px; }
+  .btn.off { background:#5a2430; color:#ffd5dc; }
+  .vstat { font-size:16px; font-weight:700; margin-bottom:4px; }
+  .vlist { margin-top:10px; }
+  .vp { display:flex; align-items:center; gap:10px; padding:9px 0; border-top:1px solid var(--line); }
+  .vp .av { width:30px; height:30px; border-radius:50%; flex:none; box-shadow:0 0 0 3px transparent; transition:box-shadow .1s; }
+  .vp.talking .av, .vme.talking .av { box-shadow:0 0 0 3px #5fe6be; }
+  .vp .nm { font-weight:700; }
+  .vp .st { font-size:12px; color:var(--muted); }
+  .vp .mid { flex:1; min-width:0; }
+  .vp input[type=range], .vsl input[type=range] { width:100%; padding:0; accent-color:#5fe6be; }
+  .vsl { margin-top:10px; font-size:13px; color:var(--muted); }
+  .vme { display:flex; align-items:center; gap:10px; margin-top:10px; }
+  .vme .av { width:22px; height:22px; border-radius:50%; background:#33405a; box-shadow:0 0 0 3px transparent; }
+  .ptt { margin-top:10px; padding:26px; font-size:18px; user-select:none; -webkit-user-select:none; touch-action:none; }
+  .ptt.down { background:#5fe6be; }
+  .good { color:#5fe6be; font-weight:700; }
   .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:14px; margin:12px 0; }
   .card h2 { font-size:15px; margin:0 0 10px; color:var(--muted); font-weight:600; }
   label { display:block; font-size:13px; color:var(--muted); margin:10px 0 4px; }
@@ -114,7 +133,7 @@
 
 <!-- 連携する前 -->
 <section id="login" class="wrap">
-  <h1>ジオゲ部アドオン 連携 <span class="ver">V1</span></h1>
+  <h1>ジオゲ部アドオン 連携 <span class="ver">V7</span></h1>
   <div class="muted small">最初の1回だけ、Among Usのフレンドコードを入れてください。<br>次からは、このページを開いておくだけで、ホストの部屋に入った時に自動でつながります (ホーム画面に追加しておくと便利です)。</div>
   <div class="card">
     <label for="fc">あなたのフレンドコード</label>
@@ -133,8 +152,9 @@
     <span class="badge" id="phase">-</span>
     <span class="badge" id="net">接続中</span>
     <button class="badge" id="logout" style="cursor:pointer">変更</button>
-    <span class="ver">V1</span>
+    <span class="ver">V7</span>
   </div></header>
+  <div id="offline" class="hidden">通信が切れました。つなぎ直しています… (表示は切れる前のままです)</div>
 
   <div class="wrap">
     <!-- 自分 -->
@@ -162,6 +182,9 @@
     </div>
 
     <!-- 履歴 -->
+    <div class="tab" id="t-voice">
+      <div class="card" id="voiceCard"></div>
+    </div>
     <div class="tab" id="t-hist">
       <div class="card" id="histBody"></div>
     </div>
@@ -171,6 +194,7 @@
     <button data-tab="me" class="on"><b>👤</b>自分</button>
     <button data-tab="roles"><b>📖</b>役職</button>
     <button data-tab="ability" id="navAbility"><span class="pip"></span><b>✨</b>能力</button>
+    <button data-tab="voice" id="navVoice"><b>🎙️</b>近アモ</button>
     <button data-tab="hist" id="navHist"><span class="pip"></span><b>📜</b>履歴</button>
   </div></nav>
 </section>
@@ -229,11 +253,18 @@ const ICE = { iceServers: [
   { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' },
 ] };
-let lastData = 0, listenAt = 0, peerOkAt = 0, silentIdRetry = 0;
+let lastData = 0, listenAt = 0, peerOkAt = 0, silentIdRetry = 0, netWarn = false, lastResync = 0;
+
+// ホストとの通信が、本当に生きているか (通信の状態が failed / closed なら切れている)
+function pcState(c) { const pc = c && c.peerConnection; return pc ? (pc.connectionState || pc.iceConnectionState || '') : ''; }
+function connAlive() { return !!(conn && conn.open && !['failed', 'closed'].includes(pcState(conn))); }
 
 function listen() {
   clearTimeout(retryTimer);
   if (!wantConnect) return;
+  // ホストとつながっている間は、待ち受けを作り直さない (作り直すと、つながっている通信まで切れてしまう)。
+  // 待ち受けのサーバーとの通信だけ、つなぎ直す
+  if (connAlive() && peer && !peer.destroyed) { if (peer.disconnected) { try { peer.reconnect(); } catch {} } return; }
   if (peer && !peer.destroyed) { if (peer.open) silentIdRetry = 6; try { peer.destroy(); } catch {} }
   const fc = store.get('fc');
   const id = 'geogeaddon-' + fc.replace('#', '-');
@@ -241,21 +272,39 @@ function listen() {
   const p = new Peer(id, { debug: 1, config: ICE });
   peer = p; listenAt = peerOkAt = Date.now();
   p.on('open', () => { silentIdRetry = 0; if (state && state.phase === 'away') render(); if (peer === p) setNet(conn && conn.open ? 'つながっています' : '待機中', conn && conn.open ? 'live' : ''); });
+  // 近アモ: ほかの人のページからの通話
+  p.on('call', c => {
+    if (!micStream || !vAll().some(x => x.id === c.peer)) { try { c.close(); } catch {} return; }
+    dropPeer(c.peer);
+    c.answer(sendStream);
+    setupCall(c.peer, c);
+  });
   p.on('connection', c => {
+    // ホストから同時に何本かつながることがある。どれを使うかはホストが決めるので、
+    // ここでは切らずに「ホストからデータが届いた方」を使う
+    const useConn = () => {
+      if (conn === c) return;
+      conn = c; netWarn = false;
+      setNet('つながっています', 'live');
+      $('offline').classList.add('hidden');
+    };
     c.on('open', () => {
-      if (conn && conn !== c) { try { conn.close(); } catch {} }
-      conn = c; lastData = Date.now(); setNet('つながっています', 'live');
+      if (!connAlive()) { useConn(); lastData = Date.now(); }
+      // 本当に切れた時は、すぐ待ち直す
+      const pc = c.peerConnection;
+      if (pc) pc.addEventListener('connectionstatechange', () => {
+        if (conn === c && (pc.connectionState === 'failed' || pc.connectionState === 'closed')) { try { c.close(); } catch {} conn = null; markOffline(); listen(); }
+      });
     });
     c.on('data', d => {
-      if (conn !== c) return;
+      useConn();
       lastData = Date.now();
       if (d && d.t === 'ping') { try { c.send({ t: 'pong' }); } catch {} return; } // 生きている合図
       onData(d);
     });
     c.on('close', () => {
       if (conn !== c) return;
-      conn = null; setNet('待機中', '');
-      state = { phase: 'away', fc }; render();
+      conn = null; markOffline();
     });
   });
   p.on('disconnected', () => { if (peer === p && !p.destroyed) setTimeout(() => { try { p.reconnect(); } catch {} }, 1500); });
@@ -268,6 +317,208 @@ function listen() {
   });
 }
 
+// ---------- 近アモ (BetterCrewLink と同じ考え方) ----------
+// ページ同士で直接声をやり取りする。だれの声をどれくらいの大きさ・どの方向で聞くかは、ホストのMODが決めて送ってくる
+let micStream = null, sendStream = null, audioCtx = null, micGain = null, micAn = null, master = null;
+let voiceState = { on: false, talk: false, why: 'off', all: [], peers: [] };
+const vpeers = new Map(); // 相手のID → { call, g, pn, an, el, at }
+const vset = (() => {
+  let pv = {}; try { pv = JSON.parse(store.get('v_pvol') || '{}'); } catch {}
+  return { mute: false, deaf: false, ptt: store.get('v_ptt') === '1', vol: +(store.get('v_vol') || 100), mic: +(store.get('v_mic') || 100), pvol: pv };
+})();
+let pttDown = false;
+function saveVset() { store.set('v_ptt', vset.ptt ? '1' : ''); store.set('v_vol', vset.vol); store.set('v_mic', vset.mic); store.set('v_pvol', JSON.stringify(vset.pvol)); }
+function myPeerId() { return 'geogeaddon-' + store.get('fc').replace('#', '-'); }
+function sendVoiceReady() { if (conn && conn.open) conn.send({ t: 'voice', on: !!micStream }); }
+function vAll() { return voiceState.all || []; }
+
+async function voiceStart() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    await audioCtx.resume();
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) { toast('マイクを使えません。ブラウザでマイクを許可してください'); micStream = null; renderVoiceCard(true); return; }
+  if (!master) { master = audioCtx.createGain(); master.connect(audioCtx.destination); }
+  master.gain.value = vset.deaf ? 0 : vset.vol / 100;
+  // マイク → 大きさ → (自分の声のメーター) → 送る
+  const src = audioCtx.createMediaStreamSource(micStream);
+  micGain = audioCtx.createGain(); micGain.gain.value = vset.mic / 100;
+  micAn = audioCtx.createAnalyser(); micAn.fftSize = 512;
+  const dest = audioCtx.createMediaStreamDestination();
+  src.connect(micGain); micGain.connect(micAn); micGain.connect(dest);
+  sendStream = dest.stream;
+  updateMicEnabled(); sendVoiceReady(); applyVoice(); renderVoiceCard(true);
+}
+function voiceStop() {
+  for (const id of [...vpeers.keys()]) dropPeer(id);
+  if (micStream) { micStream.getTracks().forEach(t => t.stop()); micStream = null; }
+  try { micGain && micGain.disconnect(); } catch {}
+  sendStream = null; micGain = null; micAn = null;
+  sendVoiceReady(); renderVoiceCard(true);
+}
+// 話せる時だけマイクを流す (ミュート・押して話す・死んだ後など)
+function canTalkNow() { return !!micStream && voiceState.talk && !vset.mute && (!vset.ptt || pttDown); }
+function updateMicEnabled() {
+  const on = canTalkNow();
+  if (sendStream) sendStream.getAudioTracks().forEach(t => t.enabled = on);
+}
+function dropPeer(id) {
+  const v = vpeers.get(id); if (!v) return;
+  vpeers.delete(id);
+  try { v.call.close(); } catch {}
+  try { v.g && v.g.disconnect(); v.pn && v.pn.disconnect(); } catch {}
+  if (v.el) v.el.srcObject = null;
+}
+function setupCall(id, c) {
+  const v = { call: c, at: Date.now() };
+  vpeers.set(id, v);
+  c.on('stream', st => {
+    if (vpeers.get(id) !== v || v.g) return;
+    // Chromeでは、audio要素にもつながないと音が流れないことがある
+    v.el = new Audio(); v.el.srcObject = st; v.el.muted = true; v.el.play().catch(() => {});
+    const src = audioCtx.createMediaStreamSource(st);
+    v.an = audioCtx.createAnalyser(); v.an.fftSize = 512;
+    v.g = audioCtx.createGain(); v.g.gain.value = 0;
+    src.connect(v.an); src.connect(v.g);
+    // 方向 (左右・前後) は立体音響で。距離での小ささはホストが計算済み
+    v.pn = audioCtx.createPanner();
+    v.pn.panningModel = 'HRTF'; v.pn.distanceModel = 'linear';
+    v.pn.refDistance = 1; v.pn.maxDistance = 10000; v.pn.rolloffFactor = 0;
+    v.g.connect(v.pn); v.pn.connect(master);
+    applyGains();
+  });
+  const end = () => { if (vpeers.get(id) === v) dropPeer(id); };
+  c.on('close', end); c.on('error', end);
+}
+function applyVoice() {
+  updateMicEnabled();
+  if (!micStream || !peer || peer.destroyed) return;
+  const want = new Set(vAll().map(x => x.id));
+  for (const id of [...vpeers.keys()]) if (!want.has(id)) dropPeer(id);
+  const me = myPeerId(), now = Date.now();
+  for (const id of want) {
+    const v = vpeers.get(id);
+    // 声が届かないまま15秒たった通話は、かけ直す
+    if (v && !v.g && now - v.at > 15000 && me < id) dropPeer(id);
+    // かけるのは、IDが小さい方だけ (両方からかけないように)
+    if (!vpeers.has(id) && me < id && peer.open) { try { setupCall(id, peer.call(id, sendStream)); } catch {} }
+  }
+  applyGains();
+}
+function setPos(pn, x, y) {
+  const len = Math.hypot(x, y);
+  const nx = len > 0.3 ? x / len : 0, nz = len > 0.3 ? -y / len : -1;
+  if (pn.positionX) { pn.positionX.value = nx; pn.positionY.value = 0; pn.positionZ.value = nz; }
+  else pn.setPosition(nx, 0, nz);
+}
+function applyGains() {
+  if (!audioCtx) return;
+  if (master) master.gain.setTargetAtTime(vset.deaf ? 0 : vset.vol / 100, audioCtx.currentTime, 0.05);
+  const map = new Map((voiceState.peers || []).map(x => [x.id, x]));
+  for (const [id, v] of vpeers) {
+    if (!v.g) continue;
+    const x = voiceState.on ? map.get(id) : null;
+    const pv = (vset.pvol[id] ?? 100) / 100;
+    v.g.gain.setTargetAtTime(x ? x.g * pv : 0, audioCtx.currentTime, 0.1);
+    if (x) setPos(v.pn, x.x || 0, x.y || 0);
+  }
+}
+// 話しているかどうか (声の大きさ) を調べる
+function levelOf(an) {
+  if (!an) return 0;
+  const a = new Uint8Array(an.fftSize); an.getByteTimeDomainData(a);
+  let sum = 0; for (const b of a) { const d = (b - 128) / 128; sum += d * d; }
+  return Math.sqrt(sum / a.length);
+}
+setInterval(() => { if (micStream) applyVoice(); }, 3000);
+setInterval(() => {
+  if (!micStream) return;
+  const meEl = document.querySelector('.vme'); if (meEl) meEl.classList.toggle('talking', canTalkNow() && levelOf(micAn) > 0.03);
+  const map = new Map((voiceState.peers || []).map(x => [x.id, x]));
+  for (const [id, v] of vpeers) {
+    const heard = voiceState.on && map.has(id) && !vset.deaf;
+    const el = document.querySelector(`.vp[data-vid="${CSS.escape(id)}"]`);
+    if (el) el.classList.toggle('talking', heard && levelOf(v.an) > 0.03);
+  }
+}, 120);
+
+let voiceKey = '';
+function renderVoiceCard(force) {
+  const box = $('voiceCard'); if (!box) return;
+  if (state && state.voiceOk === false) { box.innerHTML = '<h2>近アモ</h2><div class="empty">ホストが近アモをオフにしています</div>'; voiceKey = ''; return; }
+  // 形が変わった時だけ作り直す (スライダーを動かしている途中で消えないように)
+  const key = [!!micStream, vset.ptt, vset.mute, vset.deaf, vAll().map(x => x.id + x.name + x.color).join(',')].join('|');
+  if (force || key !== voiceKey) {
+    voiceKey = key;
+    let html = `<h2>近アモ</h2>`;
+    if (!micStream) {
+      html += `<div class="muted small">BetterCrewLinkと同じように、近くにいる人とだけ声で話せます。イヤホンを使ってください。<br>
+        ・遠いほど小さく、壁の向こうは聞こえません。声は聞こえる方向から聞こえます。<br>
+        ・会議中は全員と話せます。<br>
+        ・死んだ後は、死んだ人同士で話せて、近くの生きている人の声も聞けます (生きている人には聞こえません)。<br>
+        ※ Among Usと同じスマホでは、ゲームを開くと声が止まります。別の端末かPCで開いてください。</div>
+        <button class="btn" id="voiceOn">近アモを始める (マイクをオン)</button>`;
+    } else {
+      html += `<div class="vstat" id="vStat"></div><div class="muted small" id="vSub"></div>
+        <div class="vrow">
+          <button class="btn ${vset.mute ? 'off' : 'sub'}" id="vMute">${vset.mute ? '🔇 マイクオフ' : '🎤 マイクオン'}</button>
+          <button class="btn ${vset.deaf ? 'off' : 'sub'}" id="vDeaf">${vset.deaf ? '🔕 聞かない' : '🔊 聞く'}</button>
+          <button class="btn sub" id="vPtt">${vset.ptt ? '押して話す' : '常に話す'}</button>
+        </div>
+        ${vset.ptt ? `<button class="btn ptt" id="vPttHold">押している間だけ話す</button>` : ''}
+        <div class="vme"><span class="av"></span><span class="small">自分の声 (話すと緑に光ります)</span></div>
+        <div class="vsl">全体の音量 <span id="vVolT">${vset.vol}%</span><input type="range" min="0" max="200" step="5" value="${vset.vol}" data-vs="vol"></div>
+        <div class="vsl">マイクの大きさ <span id="vMicT">${vset.mic}%</span><input type="range" min="0" max="200" step="5" value="${vset.mic}" data-vs="mic"></div>
+        <div class="vlist">${vAll().length ? vAll().map(p => `<div class="vp" data-vid="${esc(p.id)}">
+            <span class="av" style="background:${esc(p.color)}"></span>
+            <div class="mid"><div class="nm">${esc(p.name)}</div><div class="st" data-vst="${esc(p.id)}"></div>
+            <input type="range" min="0" max="200" step="5" value="${vset.pvol[p.id] ?? 100}" data-pv="${esc(p.id)}"></div>
+          </div>`).join('') : '<div class="empty">ほかに近アモを使っている人はいません</div>'}</div>
+        <button class="btn sub" id="voiceOff">近アモをやめる</button>`;
+    }
+    box.innerHTML = html;
+  }
+  if (!micStream) return;
+  // 変わる部分だけ書きかえる
+  const why = { comms: '通信妨害中は話せません', off: '準備しています…' }[voiceState.why] || '';
+  const heard = (voiceState.peers || []).length;
+  $('vStat').innerHTML = voiceState.on
+    ? (voiceState.talk ? `<span class="good">● 近アモ中</span>` : `<span class="good">● 聞くだけ</span>`)
+    : `<span class="muted">● 待機中</span> <span class="small">${esc(why)}</span>`;
+  const connected = [...vpeers.values()].filter(v => v.g).length;
+  $('vSub').textContent = `聞こえる人: ${heard}人 ／ つながっている: ${connected} / ${vAll().length}人`;
+  const map = new Map((voiceState.peers || []).map(x => [x.id, x]));
+  for (const p of vAll()) {
+    const el = document.querySelector(`[data-vst="${CSS.escape(p.id)}"]`); if (!el) continue;
+    const v = vpeers.get(p.id), x = map.get(p.id);
+    el.textContent = !v || !v.g ? 'つないでいます…' : !voiceState.on ? '' : x ? `聞こえる (${Math.round(x.g * 100)}%)` : '聞こえない';
+  }
+}
+// スライダー
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.dataset.vs) {
+    vset[t.dataset.vs] = +t.value; saveVset();
+    if (t.dataset.vs === 'vol') $('vVolT').textContent = t.value + '%';
+    if (t.dataset.vs === 'mic') { $('vMicT').textContent = t.value + '%'; if (micGain) micGain.gain.value = vset.mic / 100; }
+    applyGains();
+  } else if (t.dataset.pv) { vset.pvol[t.dataset.pv] = +t.value; saveVset(); applyGains(); }
+});
+// 押して話す (指でもマウスでも。PCはスペースキーでも)
+function setPtt(down) {
+  if (pttDown === down) return; pttDown = down; updateMicEnabled();
+  const b = $('vPttHold'); if (b) b.classList.toggle('down', down);
+}
+document.addEventListener('pointerdown', e => { if (e.target.id === 'vPttHold') { e.preventDefault(); setPtt(true); } });
+['pointerup', 'pointercancel', 'blur'].forEach(ev => window.addEventListener(ev, () => setPtt(false)));
+document.addEventListener('keydown', e => { if (e.code === 'Space' && vset.ptt && micStream && e.target.tagName !== 'INPUT') { e.preventDefault(); setPtt(true); } });
+document.addEventListener('keyup', e => { if (e.code === 'Space') setPtt(false); });
+
+// 通信が切れても、表示は最後の状態のまま残す (つながったら新しい状態に置きかわる)
+function markOffline() {
+  setNet('再接続中…', 'warn');
+  const b = $('offline'); if (b) b.classList.toggle('hidden', !state || state.phase === 'away');
+}
 function send(obj) { if (conn && conn.open) conn.send(obj); else toast('つながっていません'); }
 
 // 役職の一覧が一部届かなかった時は、もう一度送ってもらう
@@ -302,8 +553,10 @@ function onData(d) {
   if (!d || typeof d !== 'object') return;
   if (d.t === 'auth') {
     setNet('つながっています', 'live');
+    sendVoiceReady();
     checkRolesSoon();
-  } else if (d.t === 'state') { try { state = JSON.parse(d.json); } catch { return; } render(); }
+  } else if (d.t === 'voice') { try { voiceState = JSON.parse(d.json); } catch { return; } applyVoice(); renderVoiceCard(); }
+  else if (d.t === 'state') { try { state = JSON.parse(d.json); } catch { return; } render(); }
   else if (d.t === 'roles') {
     let list = []; try { list = JSON.parse(d.json) || []; } catch {}
     if (typeof d.part === 'number') {
@@ -359,6 +612,7 @@ function roleBlock(r, big) {
 }
 
 function renderMe() {
+  renderVoiceCard();
   const me = state.me || {};
   let html;
   if (!me.role) html = `<h2>自分の役職</h2><div class="empty">試合が始まると、ここに自分の役職が出ます。</div>`;
@@ -621,6 +875,12 @@ document.addEventListener('click', e => {
     if (confirm(`${p.name} は「${r.name}」だと推測しますか？\n外れると自分が死にます。`)) { send({ t: 'guess', target: guessTarget, role: guessRole }); guessTarget = -1; guessRole = ''; renderMeeting(); }
     return;
   }
+  if (t.id === 'voiceOn') { voiceStart(); return; }
+  if (t.id === 'voiceOff') { voiceStop(); return; }
+  if (t.id === 'vMute') { vset.mute = !vset.mute; updateMicEnabled(); renderVoiceCard(true); return; }
+  if (t.id === 'vDeaf') { vset.deaf = !vset.deaf; applyGains(); renderVoiceCard(true); return; }
+  if (t.id === 'vPtt') { vset.ptt = !vset.ptt; pttDown = false; saveVset(); updateMicEnabled(); renderVoiceCard(true); return; }
+  if (t.id === 'vPttHold') return;
   if (t.id === 'mapBig') { fullOpen = true; renderMap(); return; }
   if (t.id === 'mfClose') { closeFull(); if (state && state.map && state.map.kind === 'satellite') fullClosedView = true; return; }
   if (t.dataset.tp !== undefined) { tpTarget = +t.dataset.tp; renderAbility(); return; }
@@ -634,28 +894,40 @@ $('roleSearch').addEventListener('input', renderRoles);
 // ホストから9秒なにも届かない時は、切れたとみなして待ち直す (ホストがつなぎ直しに来る)
 setInterval(() => {
   if (!wantConnect) return;
-  if (conn && Date.now() - lastData > 9000) { try { conn.close(); } catch {} conn = null; setNet('待機中', ''); state = { phase: 'away', fc: store.get('fc') }; render(); }
+  // つながっているのに「待っています」のままの時は、ホストに全部送り直してもらう
+  if (connAlive() && (!state || state.phase === 'away') && Date.now() - lastResync > 5000) { lastResync = Date.now(); try { conn.send({ t: 'resync' }); } catch {} }
+  if (conn) {
+    // 返事が少し遅れただけでは切らない。本当に切れた時か、45秒なにも届かない時だけ切る
+    const silent = Date.now() - lastData;
+    if (!connAlive() || silent > 45000) { try { conn.close(); } catch {} conn = null; markOffline(); }
+    else if (silent > 10000) { if (!netWarn) { netWarn = true; setNet('通信が不安定…', 'warn'); } }
+    else if (netWarn) { netWarn = false; setNet('つながっています', 'live'); }
+  }
   const now = Date.now();
   if (peer && peer.open) peerOkAt = now;
   if (!peer || peer.destroyed) { listen(); return; }
   if (!conn) {
-    // 待ち受けの通信が3秒以上切れたまま、または待ち受けを作ってから20秒つながらない時は、
-    // 待ち受けを作り直す (スマホでは、裏で通信が止まっても気づけないことがあるため)
-    if ((now - peerOkAt > 3000 && now - listenAt > 6000) || now - listenAt > 20000) { listen(); return; }
+    // 待ち受けの通信が3秒以上切れたままの時は、待ち受けを作り直す
+    // (ホストがつなぎに来ている途中で作り直すと失敗するので、切れていない時は作り直さない)
+    if (now - peerOkAt > 3000 && now - listenAt > 6000) { listen(); return; }
   }
   if (peer.disconnected) { try { peer.reconnect(); } catch {} }
 }, 1000);
 // 電波が戻った時も、すぐ待ち直す
-window.addEventListener('online', () => { if (wantConnect && (!conn || !conn.open)) listen(); });
+window.addEventListener('online', () => { if (wantConnect && !connAlive()) listen(); });
 // スマホでほかのアプリから戻ってきた時は、すぐにつなぎ直す
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || !wantConnect) return;
   // 裏に回っている間に通信は止められているので、つながっていなければ待ち受けを作り直す
-  if (!conn || !conn.open || Date.now() - lastData > 8000) {
+  if (connAlive()) {
+    // まだつながっている時は切らずに、生きている合図だけ送る
+    try { conn.send({ t: 'pong' }); } catch {}
+    if (peer && peer.disconnected) { try { peer.reconnect(); } catch {} }
+  } else {
     if (conn) { try { conn.close(); } catch {} conn = null; }
-    state = { phase: 'away', fc: store.get('fc') }; render();
+    markOffline();
     listen();
-  } else if (peer && peer.disconnected) { try { peer.reconnect(); } catch {} }
+  }
 });
 window.addEventListener('resize', () => { if (fullOpen && state) renderMap(); });
 $('go').addEventListener('click', start);
