@@ -177,7 +177,7 @@ const store = {
 
 // ---------- 状態 ----------
 let peer = null, conn = null, wantConnect = false, retryTimer = null;
-let state = null, roles = [], geom = null;
+let state = null, roles = [], geom = null, rolesParts = [];
 let curTab = 'me', teamFilter = '', openRole = '';
 let guessTarget = -1, tpTarget = -1;
 let seenHist = 0;
@@ -250,7 +250,15 @@ function onData(d) {
   if (d.t === 'auth') {
     setNet('つながっています', 'live');
   } else if (d.t === 'state') { try { state = JSON.parse(d.json); } catch { return; } render(); }
-  else if (d.t === 'roles') { try { roles = JSON.parse(d.json) || []; } catch { roles = []; } renderRoles(); renderMeeting(); }
+  else if (d.t === 'roles') {
+    let list = []; try { list = JSON.parse(d.json) || []; } catch {}
+    if (typeof d.part === 'number') {
+      if (rolesParts.length !== d.total) rolesParts = new Array(d.total).fill(null);
+      rolesParts[d.part] = list;
+      roles = rolesParts.flatMap(x => x || []);
+    } else roles = list;
+    renderRoles(); renderMeeting();
+  }
   else if (d.t === 'geom') { try { geom = JSON.parse(d.json); } catch { geom = null; } if (state) renderMap(); }
   else if (d.t === 'toast') toast(d.text);
 }
