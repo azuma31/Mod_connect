@@ -58,6 +58,10 @@
   .role-head .nm { font-weight:700; flex:1; }
   .role-body { display:none; padding:0 2px 12px; }
   .role-item.open .role-body { display:block; }
+  .role-head .more { font-size:12px; color:var(--muted, #9aa3b5); white-space:nowrap; display:flex; align-items:center; gap:4px; }
+  .role-head .more .arw { display:inline-block; transition:transform .15s; font-size:10px; }
+  .role-item.open .role-head .more .arw { transform:rotate(180deg); }
+  .role-hint { font-size:12px; color:var(--muted, #9aa3b5); margin:4px 0 6px; }
   .chips { display:flex; gap:6px; flex-wrap:wrap; margin:8px 0 2px; }
   .chip { padding:6px 12px; border-radius:99px; background:var(--panel2); border:1px solid var(--line); font-size:13px; }
   .chip.on { background:var(--accent); color:#0b1220; border-color:transparent; font-weight:700; }
@@ -245,10 +249,19 @@ function listen() {
 
 function send(obj) { if (conn && conn.open) conn.send(obj); else toast('つながっていません'); }
 
+// 役職の一覧が一部届かなかった時は、もう一度送ってもらう
+let rolesCheckTimer = null;
+function checkRolesSoon() {
+  clearTimeout(rolesCheckTimer);
+  rolesCheckTimer = setTimeout(() => {
+    if (conn && conn.open && (!rolesParts.length || rolesParts.some(x => !x))) conn.send({ t: 'needroles' });
+  }, 3000);
+}
 function onData(d) {
   if (!d || typeof d !== 'object') return;
   if (d.t === 'auth') {
     setNet('つながっています', 'live');
+    checkRolesSoon();
   } else if (d.t === 'state') { try { state = JSON.parse(d.json); } catch { return; } render(); }
   else if (d.t === 'roles') {
     let list = []; try { list = JSON.parse(d.json) || []; } catch {}
@@ -256,6 +269,7 @@ function onData(d) {
       if (rolesParts.length !== d.total) rolesParts = new Array(d.total).fill(null);
       rolesParts[d.part] = list;
       roles = rolesParts.flatMap(x => x || []);
+      checkRolesSoon();
     } else roles = list;
     renderRoles(); renderMeeting();
   }
@@ -312,10 +326,11 @@ function renderRoles() {
   $('roleList').innerHTML = list.length ? list.map(r => {
     const [tl, tc] = teamLabel(r.team);
     return `<div class="role-item ${openRole === r.key ? 'open' : ''}" data-key="${esc(r.key)}">
-      <div class="role-head"><span class="nm" style="color:${esc(r.color)}">${esc(r.name)}</span><span class="team" style="color:${tc}">${tl}</span></div>
+      <div class="role-head"><span class="nm" style="color:${esc(r.color)}">${esc(r.name)}</span><span class="team" style="color:${tc}">${tl}</span><span class="more">${openRole === r.key ? '閉じる' : '説明'}<span class="arw">▼</span></span></div>
       <div class="role-body">${r.info ? `<div class="role-info">${esc(r.info)}</div>` : ''}<div class="pre">${esc(r.desc)}</div>${r.settings ? `<div class="settings">${esc(r.settings)}</div>` : ''}</div>
     </div>`;
-  }).join('') : `<div class="empty">今の設定で出る役職がありません</div>`;
+  }).join('') : `<div class="empty">${rolesParts.some(x => !x) ? '役職を読み込んでいます…' : '今の設定で出る役職がありません'}</div>`;
+  if (list.length) $('roleList').insertAdjacentHTML('afterbegin', '<div class="role-hint">役職をタップすると説明が開きます</div>');
 }
 
 function playerButtons(list, selected, attr, extra = '') {
