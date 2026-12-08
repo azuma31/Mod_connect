@@ -135,7 +135,7 @@
 
 <!-- 連携する前 -->
 <section id="login" class="wrap">
-  <h1>ジオゲ部アドオン 連携 <span class="ver">V10</span></h1>
+  <h1>ジオゲ部アドオン 連携 <span class="ver">V11</span></h1>
   <div class="muted small">最初の1回だけ、Among Usのフレンドコードを入れてください。<br>次からは、このページを開いておくだけで、ホストの部屋に入った時に自動でつながります (ホーム画面に追加しておくと便利です)。</div>
   <div class="card">
     <label for="fc">あなたのフレンドコード</label>
@@ -154,7 +154,7 @@
     <span class="badge" id="phase">-</span>
     <span class="badge" id="net">接続中</span>
     <button class="badge" id="logout" style="cursor:pointer">変更</button>
-    <span class="ver">V10</span>
+    <span class="ver">V11</span>
   </div></header>
   <div id="updBar" class="hidden">新しい版があります。<button class="badge" id="updGo">更新する</button></div>
   <div id="offline" class="hidden">通信が切れました。つなぎ直しています… (表示は切れる前のままです)</div>
@@ -214,7 +214,7 @@
 <script>
 const $ = id => document.getElementById(id);
 // このページの版。新しい版が置かれたら、フレンドコードなどはそのままで自動で読み込み直す
-const PAGE_VER = 'V10';
+const PAGE_VER = 'V11';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const TEAM = { Impostor:['インポスター','var(--imp)'], Madmate:['マッドメイト','var(--mad)'], Crewmate:['クルー','var(--crew)'], Neutral:['第三陣営','var(--neu)'] };
 const teamLabel = t => (TEAM[t] || ['その他','var(--muted)']);
@@ -258,7 +258,7 @@ const ICE = { iceServers: [
   { urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' },
   { urls: 'stun:stun2.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' },
 ] };
-let lastData = 0, listenAt = 0, peerOkAt = 0, silentIdRetry = 0, netWarn = false, lastResync = 0;
+let lastData = 0, listenAt = 0, peerOkAt = 0, silentIdRetry = 0, netWarn = false, lastResync = 0, offlineAt = 0, relistenTimer = null;
 
 // ホストとの通信が、本当に生きているか (通信の状態が failed / closed なら切れている)
 function pcState(c) { const pc = c && c.peerConnection; return pc ? (pc.connectionState || pc.iceConnectionState || '') : ''; }
@@ -289,7 +289,7 @@ function listen() {
     // ここでは切らずに「ホストからデータが届いた方」を使う
     const useConn = () => {
       if (conn === c) return;
-      conn = c; netWarn = false;
+      conn = c; netWarn = false; offlineAt = 0;
       setNet('つながっています', 'live');
       $('offline').classList.add('hidden');
     };
@@ -523,6 +523,9 @@ document.addEventListener('keyup', e => { if (e.code === 'Space') setPtt(false);
 // 通信が切れても、表示は最後の状態のまま残す (つながったら新しい状態に置きかわる)
 function markOffline() {
   setNet('再接続中…', 'warn');
+  // 待ち受けを作り直して、ホストが見つけられる状態にすぐ戻す (古い待ち受けが止まっていることがあるため)
+  offlineAt = Date.now();
+  clearTimeout(relistenTimer); relistenTimer = setTimeout(() => { if (!connAlive()) listen(); }, 300);
   const b = $('offline'); if (b) b.classList.toggle('hidden', !state || state.phase === 'away');
 }
 // ---------- 自動更新 ----------
@@ -928,7 +931,7 @@ setInterval(() => {
   if (conn) {
     // 返事が少し遅れただけでは切らない。本当に切れた時か、45秒なにも届かない時だけ切る
     const silent = Date.now() - lastData;
-    if (!connAlive() || silent > 45000) { try { conn.close(); } catch {} conn = null; markOffline(); }
+    if (!connAlive() || silent > 20000) { try { conn.close(); } catch {} conn = null; markOffline(); }
     else if (silent > 10000) { if (!netWarn) { netWarn = true; setNet('通信が不安定…', 'warn'); } }
     else if (netWarn) { netWarn = false; setNet('つながっています', 'live'); }
   }
@@ -939,6 +942,8 @@ setInterval(() => {
     // 待ち受けの通信が3秒以上切れたままの時は、待ち受けを作り直す
     // (ホストがつなぎに来ている途中で作り直すと失敗するので、切れていない時は作り直さない)
     if (now - peerOkAt > 3000 && now - listenAt > 6000) { listen(); return; }
+    // 切れた後、15秒たってもホストがつなぎに来ない時は、待ち受けをもう一度作り直す
+    if (offlineAt && now - listenAt > 15000) { listen(); return; }
   }
   if (peer.disconnected) { try { peer.reconnect(); } catch {} }
 }, 1000);
