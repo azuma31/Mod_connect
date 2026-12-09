@@ -135,7 +135,7 @@
 
 <!-- 連携する前 -->
 <section id="login" class="wrap">
-  <h1>ジオゲ部アドオン 連携 <span class="ver">V11</span></h1>
+  <h1>ジオゲ部アドオン 連携 <span class="ver">V12</span></h1>
   <div class="muted small">最初の1回だけ、Among Usのフレンドコードを入れてください。<br>次からは、このページを開いておくだけで、ホストの部屋に入った時に自動でつながります (ホーム画面に追加しておくと便利です)。</div>
   <div class="card">
     <label for="fc">あなたのフレンドコード</label>
@@ -154,7 +154,7 @@
     <span class="badge" id="phase">-</span>
     <span class="badge" id="net">接続中</span>
     <button class="badge" id="logout" style="cursor:pointer">変更</button>
-    <span class="ver">V11</span>
+    <span class="ver">V12</span>
   </div></header>
   <div id="updBar" class="hidden">新しい版があります。<button class="badge" id="updGo">更新する</button></div>
   <div id="offline" class="hidden">通信が切れました。つなぎ直しています… (表示は切れる前のままです)</div>
@@ -214,7 +214,7 @@
 <script>
 const $ = id => document.getElementById(id);
 // このページの版。新しい版が置かれたら、フレンドコードなどはそのままで自動で読み込み直す
-const PAGE_VER = 'V11';
+const PAGE_VER = 'V12';
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
 const TEAM = { Impostor:['インポスター','var(--imp)'], Madmate:['マッドメイト','var(--mad)'], Crewmate:['クルー','var(--crew)'], Neutral:['第三陣営','var(--neu)'] };
 const teamLabel = t => (TEAM[t] || ['その他','var(--muted)']);
@@ -390,7 +390,8 @@ function setupCall(id, c) {
     v.pn = audioCtx.createPanner();
     v.pn.panningModel = 'HRTF'; v.pn.distanceModel = 'linear';
     v.pn.refDistance = 1; v.pn.maxDistance = 10000; v.pn.rolloffFactor = 0;
-    v.g.connect(v.pn); v.pn.connect(master);
+    // 方向は付けない (音の方向が変わると違和感があるため)。大きさだけ変える
+    v.g.connect(master);
     applyGains();
   });
   const end = () => { if (vpeers.get(id) === v) dropPeer(id); };
@@ -459,7 +460,7 @@ function renderVoiceCard(force) {
     let html = `<h2>近アモ</h2>`;
     if (!micStream) {
       html += `<div class="muted small">BetterCrewLinkと同じように、近くにいる人とだけ声で話せます。イヤホンを使ってください。<br>
-        ・遠いほど小さく、壁の向こうは聞こえません。声は聞こえる方向から聞こえます。<br>
+        ・遠いほど小さく、壁の向こうは聞こえません (同じ部屋・となりの部屋や通路なら聞こえます)。<br>
         ・会議中は全員と話せます。<br>
         ・死んだ後は、死んだ人同士で話せて、近くの生きている人の声も聞けます (生きている人には聞こえません)。<br>
         ※ Among Usと同じスマホでは、ゲームを開くと声が止まります。別の端末かPCで開いてください。</div>
